@@ -148,6 +148,7 @@ boot2FileParams b2fPArray[4]={
     {TYPE_ATTR, "pgTypeFile", TYP_BOOT, TYPE_BOOTTYPE}
 };
 
+const int database_filenode_number = 1262;
 char *pgDatabaseFilenode="global/1262";
 char *pgClassFilenode="1259";
 char *pgAttrFilenode="1249";
@@ -599,6 +600,49 @@ int readItems(TABstruct *taboid,char *filename,char attr2Decode[],char *bootFile
     return 1;
 }
 
+char* get_database_file_name(const char* initDBPath) {
+    /* try the naïve one first */
+    snprintf(pgDatabaseFile, sizeof(pgDatabaseFile), 
+        "%s/global/%d", 
+        initDBPath, database_filenode_number);
+    FILE* dbExist = fopen(pgDatabaseFile, "r");
+    if (dbExist) {
+        fclose(dbExist);
+        return pgDatabaseFile;
+    }
+
+    /* chase the filenode */
+    char filenode_map_path[1024];
+    snprintf(filenode_map_path, sizeof(filenode_map_path), "%s/global/%s", initDBPath, pg_filenode);
+    FILE* mapFile = fopen(filenode_map_path, "r");
+    if (mapFile) {
+        fseek(mapFile, 0, SEEK_END);
+        size_t mapSize = ftell(mapFile);
+        fseek(mapFile, 0, SEEK_SET);
+        RelMapFile* map = (RelMapFile*)calloc(1, mapSize);
+        fread(map, mapSize, 1, mapFile);
+        fclose(mapFile);
+        for (int i = 0; i < map->num_mappings; i++) {
+            RelMapping* mapping = &map->mappings[i];
+            if (mapping->mapoid == database_filenode_number) {
+                snprintf(pgDatabaseFile, sizeof(pgDatabaseFile), 
+                    "%s/global/%d", 
+                    initDBPath, mapping->mapfilenode);
+                FILE* dbExist2 = fopen(pgDatabaseFile, "r");
+                if (dbExist2) {
+                    fclose(dbExist2);
+                    free(map);
+                    return pgDatabaseFile;
+                }
+            }
+        }
+        free(map);
+    }
+
+    printf("couldn't find database filenode map at %s\n", filenode_map_path);
+    return NULL;
+}
+
 /**
  * execCmd - Execute user command from CLI input
  *
@@ -633,10 +677,8 @@ void execCmd(int USR_CMD,char *former,char *latter,char *third,char *fourth)
     if (USR_CMD == CMD_BOOTSTRAP){
         setRestypeNoShow("delete");
 
-        snprintf(pgDatabaseFile, sizeof(pgDatabaseFile), "%s%s",initDBPath,pgDatabaseFilenode);
-        FILE *dbExist = fopen(pgDatabaseFile,"r");
-        if(dbExist){
-            fclose(dbExist);
+        char* found_filename = get_database_file_name(initDBPath);
+        if (found_filename) {
             bootstrap();
         }
         else{
